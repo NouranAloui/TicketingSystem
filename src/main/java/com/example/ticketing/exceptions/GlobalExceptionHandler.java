@@ -128,4 +128,16 @@ public class GlobalExceptionHandler {
                 .body(error);
     }
 
+    //Unprocessable Content
+    @ExceptionHandler(UnprocessableContent.class)
+    public ResponseEntity<ErrorResponse> handleUnprocessableContent(UnprocessableContent ex) {
+        ErrorResponse error = new ErrorResponse(
+                HttpStatus.UNPROCESSABLE_CONTENT.value(),
+                ex.getMessage(),
+                "Unprocessable Content"
+        );
+        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_CONTENT)
+                .body(error);
+    }
+
 }

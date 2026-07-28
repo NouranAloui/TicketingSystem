@@ -21,4 +21,6 @@ public interface TicketRepository extends JpaRepository<Ticket, Integer> {
     );
 
     List<Ticket> findByStatusIn(List<TicketStatus> statuses);
+
+    List<Ticket> findByServiceId(Long id);
 }

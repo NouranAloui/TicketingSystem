@@ -7,4 +7,6 @@ import java.util.List;
 
 public interface CounterServiceEntityRepository extends JpaRepository<CounterServiceEntity, Integer> {
     List<CounterServiceEntity> findByCounterId(Integer counterId);
+
+    void deleteByCounterId(Integer id);
 }
