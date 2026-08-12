@@ -1,8 +1,10 @@
 package com.example.ticketing.service;
 
+import com.example.ticketing.dto.dashboard.*;
 import com.example.ticketing.dto.kiosk.CreateTicketRequest;
 import com.example.ticketing.dto.kiosk.TicketDTO;
 import com.example.ticketing.dto.lcd.TicketToDisplay;
+import com.example.ticketing.entities.Counter;
 import com.example.ticketing.entities.ServiceEntity;
 import com.example.ticketing.entities.Ticket;
 import com.example.ticketing.entities.TicketEvent;
@@ -10,14 +12,21 @@ import com.example.ticketing.enums.TicketEventType;
 import com.example.ticketing.enums.TicketStatus;
 import com.example.ticketing.exceptions.BusinessRuleViolationException;
 import com.example.ticketing.exceptions.ResourceNotFoundException;
+import com.example.ticketing.repository.CounterRepository;
 import com.example.ticketing.repository.ServiceRepository;
 import com.example.ticketing.repository.TicketEventRepository;
 import com.example.ticketing.repository.TicketRepository;
+import com.example.ticketing.repository.specification.TicketSpecifications;
 import jakarta.transaction.Transactional;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.jspecify.annotations.Nullable;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Page;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
@@ -31,6 +40,7 @@ public class TicketService {
     private final TicketEventRepository ticketEventRepository;
     private final SmsService smsService;
     private final TicketEventService ticketEventService;
+    private final CounterRepository counterRepository;
 
 
     @Transactional
@@ -123,7 +133,14 @@ public class TicketService {
         if (ticket.getStatus() != TicketStatus.SERVING)
             throw new BusinessRuleViolationException("Ticket is not serving can not be completed");
         ticket.setStatus(TicketStatus.COMPLETED);
+
         ticket.setCompletedAt(LocalDateTime.now());
+        long seconds = Duration.between(
+                ticket.getServingAt(),
+                ticket.getCompletedAt()
+        ).getSeconds();
+        ticket.setTotalServiceSeconds((int) seconds);
+
         ticketRepository.save(ticket);
     }
     private void servingToOnHold(Integer id) {
@@ -149,6 +166,23 @@ public class TicketService {
         if (ticket.getStatus() == TicketStatus.CANCELLED || ticket.getStatus() == TicketStatus.COMPLETED)
             throw new BusinessRuleViolationException("Ticket is already canceled or completed");
         ticket.setStatus(TicketStatus.CANCELLED);
+        ticketRepository.save(ticket);
+    }
+
+    private void callTicket(Integer id) {
+        Ticket ticket = ticketRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Ticket not found"));
+        if (ticket.getStatus() != TicketStatus.WAITING)
+            throw new BusinessRuleViolationException("Ticket is not waiting");
+        ticket.setStatus(TicketStatus.CALLED);
+        ticket.setCalledAt(LocalDateTime.now());
+
+        long seconds = Duration.between(
+                ticket.getCreatedAt(),
+                ticket.getCalledAt()
+        ).getSeconds();
+
+        ticket.setTotalWaitingSeconds((int) seconds);
         ticketRepository.save(ticket);
     }
 
@@ -182,7 +216,15 @@ public class TicketService {
             ticketEventService.createTicketStatusEvent(id,TicketEventType.CANCELLED);
             return;
         }
+        if(ticketStatus == TicketStatus.CALLED)
+        {
+            callTicket(id);
+            ticketEventService.createTicketStatusEvent(id,TicketEventType.CALLED);
+            return;
+        }
+
     }
+
 
 
     public List<TicketToDisplay> getDisplay() {
@@ -195,5 +237,68 @@ public class TicketService {
                     ticket.getService().getNameEn(), ticket.getStatus().name()));
         }
         return ticketToDisplays;
+    }
+
+    @Transactional
+    public Page<TicketDetailDTO> searchTickets(TicketStatus status, Integer serviceId,
+                                               Integer counterId, LocalDate date,
+                                               Pageable pageable) {
+
+        Specification<Ticket> spec = Specification
+                .where(TicketSpecifications.hasStatus(status))
+                .and(TicketSpecifications.hasServiceId(serviceId))
+                .and(TicketSpecifications.hasCounterId(counterId))
+                .and(TicketSpecifications.onDate(date));
+
+        // ticketRepository.findAll(spec, pageable) returns a Page<Ticket> — a container
+        // holding one page's worth of Ticket entities plus pagination metadata
+        // (total count, total pages, etc.) that we saw in the JSON response earlier
+        // (totalElements, totalPages).
+        return ticketRepository.findAll(spec, pageable)
+                .map(this::toDetailDTO);   // events fetched per-ticket below
+    }
+
+    private TicketDetailDTO toDetailDTO(Ticket ticket) {
+        List<TicketEventDTO> events = ticketEventRepository.findByTicketIdOrderByCreatedAtAsc(ticket.getId())
+                .stream()
+                .map(e -> new TicketEventDTO(
+                        e.getEventType(), e.getCreatedAt(),
+                        e.getCounterId() != null ? e.getCounterId() : null,
+                        e.getNotes()))
+                .toList();
+
+        return new TicketDetailDTO(
+                ticket.getId(), ticket.getTicketNumber(),
+                ticket.getService().getId(), ticket.getService().getNameEn(),
+                ticket.getCounter() != null ? ticket.getCounter().getId() : null,
+                ticket.getCounter() != null ? ticket.getCounter().getName() : null,
+                ticket.getStatus(), ticket.getPhoneNumber(),
+                ticket.getCreatedAt(), ticket.getCalledAt(), ticket.getServingAt(), ticket.getCompletedAt(),
+                ticket.getTotalWaitingSeconds(), ticket.getTotalServiceSeconds(),
+                events
+        );
+    }
+
+    public SummaryDTO getSummary( LocalDateTime from,
+                                  LocalDateTime to) {
+        return ticketRepository.getSummary(from, to);
+
+    }
+
+    public @Nullable List<ByServiceSummaryDTO> getSummaryByService() {
+        return ticketRepository.getSummaryByService();
+    }
+
+    public @Nullable List<ByCounterSummaryDTO> getSummaryByCounter() {
+        return ticketRepository.getSummaryByCounter();
+    }
+
+    public void setCounterId(Integer counterId, Integer ticketId) {
+        Ticket ticket = ticketRepository.findById(ticketId)
+                .orElseThrow(() -> new ResourceNotFoundException("Ticket not found"));
+        Counter counter = counterRepository.findById(counterId)
+                .orElseThrow(() -> new ResourceNotFoundException("Counter not found"));
+        ticket.setCounter(counter);
+        ticketRepository.save(ticket);
     }
 }

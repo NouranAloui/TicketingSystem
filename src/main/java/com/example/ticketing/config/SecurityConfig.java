@@ -43,7 +43,11 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         // Public endpoints
                         .requestMatchers("/api/auth/**","/error","/api/kiosk/**",
-                                "/api/counter/*/checkin","/api/tickets/**","/api/display/**").permitAll()
+                                "/api/counter/*/checkin","/api/tickets/**"
+                                ,"/api/display/**","/api/feedback/**",
+                                "/swagger-ui/**",
+                                "/swagger-ui.html",
+                                "/v3/api-docs/**").permitAll()
 
                         // Role-based endpoints
                         .requestMatchers("/api/users/**")
